@@ -7,7 +7,9 @@
 html,body{margin:0;height:100%;background:#000;overflow:hidden}
 body{display:flex;align-items:center;justify-content:center}
 canvas{display:block}
-</style></head><body><canvas id="c" role="img"></canvas>
+#tap{position:fixed;left:50%;bottom:0;transform:translateX(-50%);padding:6px 18px;border-radius:10px 10px 0 0;background:#ffb21a;color:#000;font:700 20px sans-serif;white-space:nowrap}
+#tap[hidden]{display:none}
+</style></head><body><canvas id="c" role="img"></canvas><div id="tap" hidden>Tap once to keep me on</div>
 <script>
 // ---------- settings ----------
 const PLACE='BERLIN', LAT=52.52, LON=13.405, ZONE='Europe/Berlin';
@@ -45,6 +47,24 @@ function short(s){const a=Math.abs(s),h=Math.floor(a/3600),m=Math.floor(a%3600/6
 function data(now){
   const n=local(now), t=sunDay(n.day), y=sunDay(n.day-DAY);
   return {day:n.day,min:n.min,rise:minuteOf(t.rise),set:minuteOf(t.set),len:t.len,diff:Math.round(t.raw-y.raw)};
+}
+
+// Average winter day (Dec-Feb) and average summer day (Jun-Aug), worked out once a day
+let seasonCache={};
+function seasons(day){
+  if(seasonCache.day===day)return seasonCache;
+  const Y=new Date(day).getUTCFullYear(), today=sunDay(day).raw, up=today>=sunDay(day-DAY).raw;
+  const avg=(from,to)=>{let t=0,n=0;for(let x=from;x<to;x+=DAY){t+=sunDay(x).raw;n++}return t/n};
+  const winter=avg(Date.UTC(Y-1,11,1),Date.UTC(Y,2,1)), summer=avg(Date.UTC(Y,5,1),Date.UTC(Y,8,1));
+  const until=ok=>{for(let i=1;i<370;i++)if(ok(sunDay(day+i*DAY).raw))return i};
+  let title,days,more=false;
+  if(today<winter){title='BEATS WINTER';days=until(x=>x>=winter)}
+  else if(today>=summer){title='SUMMER LIGHT';days=until(x=>x<summer);more=true}
+  else if(up){title='SUMMER LIGHT';days=until(x=>x>=summer)}
+  else{title='ABOVE WINTER';days=until(x=>x<winter);more=true}
+  const unit=days===1?' DAY':' DAYS';
+  return seasonCache={day,vsWinter:Math.round(today-winter),vsSummer:Math.round(today-summer),
+    title,when:more?days+' MORE'+unit:'IN '+days+unit};
 }
 
 // ---------- sunshine + temperature forecast (Open-Meteo.com, free, CC BY 4.0) ----------
@@ -128,7 +148,7 @@ const PICTURE={
   none:()=>cloud(2,32,C.grey)
 };
 
-function compose(now){
+function compose(now,card=0){
   px=new Array(W*H).fill(null);
   const t=data(now), D=new Date(t.day);
   // boxed clock, date, temperature
@@ -143,18 +163,26 @@ function compose(now){
   const kind=total>=LITTLE?'sun':total>0?'little':'none';
   if(known)PICTURE[kind]();
 
-  if(kind==='none'){                                   // no sun: just daylight
-    text(tm+Math.floor(d.len/3600)+'h'+pad(Math.floor(d.len%3600/60))+'m '+(late?'DAY':'DAYLIGHT'),LEFT,22,C.sun);
-    text(short(d.diff)+(d.diff<0?' SHORTER':' LONGER'),LEFT,32,d.diff<0?C.down:C.up);
-  }else{                                               // how much sun, and when
-    text(tm+amount(total)+(kind==='sun'?' SUN':' SUN ONLY').slice(0,late?4:9),LEFT,22,C.sun);
-    const go=kind==='sun'&&!late;
-    if(!late&&t.min>=w.b)text('BEST IS OVER',LEFT,32,C.dim);
-    else{
-      const s=!late&&t.min>=w.a?'TILL '+clock(w.b):kind==='sun'?clock(w.a)+'-'+clock(w.b):'AROUND '+clock(w.a);
-      text(s,LEFT,32,C.white); if(go)text('GO!',LEFT+(s.length+1)*6,32,C.up);
-    }
-  }
+  // the cards that take turns (two lines each, 15 characters at most)
+  const top=(t,c)=>text(t,LEFT,22,c), low=(t,c)=>text(t,LEFT,32,c), cards=[], se=seasons(t.day);
+  // 1. sunlight: how much and when (left out when there is none)
+  if(kind!=='none')cards.push(()=>{
+    top(tm+amount(total)+(kind==='little'&&!late?' SUN ONLY':' SUN'),C.sun);
+    if(!late&&t.min>=w.b)return low('BEST IS OVER',C.dim);
+    const s=!late&&t.min>=w.a?'TILL '+clock(w.b):kind==='sun'?clock(w.a)+'-'+clock(w.b):'AROUND '+clock(w.a);
+    low(s,C.white); if(kind==='sun'&&!late)text('GO!',LEFT+(s.length+1)*6,32,C.up);
+  });
+  // 2. daylight, and the change since the day before
+  cards.push(()=>{
+    top(tm+Math.floor(d.len/3600)+'h'+pad(Math.floor(d.len%3600/60))+'m '+(late?'DAY':'DAYLIGHT'),C.sun);
+    low(short(d.diff)+(d.diff<0?' SHORTER':' LONGER'),d.diff<0?C.down:C.up);
+  });
+  // 3. today against the average winter and summer day
+  cards.push(()=>[['WINTER',se.vsWinter,22],['SUMMER',se.vsSummer,32]].forEach(([n,v,y])=>{
+    text(n,LEFT,y,C.dim); right(short(v),y,v<0?C.white:C.up)}));
+  // 4. countdown to beating the average winter day (then on to summer, and back)
+  cards.push(()=>{top(se.title,C.up);low(se.when,C.white)});
+  cards[card%cards.length]();
 
   // always there: sunrise, sunset and the day bar
   const rise=clock(d.rise), set=clock(d.set);
@@ -182,12 +210,28 @@ function paint(){
     g.fillStyle=c||'#15130f';g.beginPath();g.arc(x,y,cell*(c?.41:.32),0,7);g.fill();
   }
 }
-// For previews add ?t=2026-12-27T09:00Z to the address
+// For previews add ?t=2026-12-27T09:00Z to the address, and &card=0 to 3 to hold one card
 const q=new URLSearchParams(location.search), fixed=q.get('t')?Date.parse(q.get('t')):null;
-function tick(){compose(fixed||Date.now());paint()}
+const CARD_SECONDS=8, fc1=q.get('card');
+function tick(){compose(fixed||Date.now(),fc1===null?Math.floor(Date.now()/1000/CARD_SECONDS):+fc1);paint()}
 cv.setAttribute('aria-label','Berlin sunlight board');
 addEventListener('resize',()=>{size();tick()});
 document.addEventListener('click',()=>{const e=document.documentElement;if(!document.fullscreenElement&&e.requestFullscreen)e.requestFullscreen().catch(()=>{})});
 size();tick();setInterval(tick,1000);
 loadForecast();setInterval(loadForecast,20*60000);
+
+// ---------- keep the Echo Show's Silk browser open ----------
+// Silk closes pages it thinks are idle. After one tap, this plays a silent sound and reloads it every minute.
+// Idea from "Keep Silk Open" by DaGammla (MIT): https://gitlab.com/DaGammla/keep-silk-open
+// Runs only in Silk; add ?awake=1 to the address to try it in another browser.
+if(/silk/i.test(navigator.userAgent)||q.has('awake')){
+  const tap=document.getElementById('tap'), audio=new Audio(); let lock=null, started=false;
+  const play=()=>{audio.src='silent.m4a?q='+Date.now();return audio.play().then(()=>{started=true;tap.hidden=true},()=>{tap.hidden=false})};
+  const stayOn=async()=>{try{if(navigator.wakeLock&&!document.hidden&&(!lock||lock.released))lock=await navigator.wakeLock.request('screen')}catch(e){}};
+  audio.onended=play; audio.onerror=()=>setTimeout(play,5000);
+  document.addEventListener('click',()=>{if(!started||audio.paused)play();stayOn()});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){stayOn();if(audio.paused)play()}});
+  setInterval(()=>{if(audio.paused&&!audio.ended)play();stayOn()},30000);
+  tap.hidden=false; play(); stayOn();
+}
 </script></body></html>
