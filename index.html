@@ -151,10 +151,9 @@ const PICTURE={
 function compose(now,card=0){
   px=new Array(W*H).fill(null);
   const t=data(now), D=new Date(t.day);
-  // boxed clock, date, temperature
-  for(let i=0;i<62;i++){dot(i,0,C.dim);dot(i,18,C.dim)} for(let j=0;j<19;j++){dot(0,j,C.dim);dot(61,j,C.dim)}
-  text(clock(t.min),2,2+1,C.white,2);
-  right(DN[D.getUTCDay()]+' '+D.getUTCDate()+' '+MN[D.getUTCMonth()],1,C.dim);
+  // clock, date, temperature
+  text(clock(t.min),2,2,C.white,2);
+  right(DN[D.getUTCDay()]+' '+D.getUTCDate()+' '+MN[D.getUTCMonth()],2,C.dim);
   if(fc&&Date.now()-fc.at<3*HOUR){const f=fixed&&fc.hours[t.day+(Math.floor(t.min/60)-1)*HOUR];right((Math.round(f?f.temp:fc.temp)+'°C'),11,C.white)}
 
   // everything on the board is about today, until midnight
