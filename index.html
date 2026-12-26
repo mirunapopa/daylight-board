@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Berlin Daylight Board</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block}
+</style></head><body><canvas id="c" role="img"></canvas>
+<script>
+// ---------- settings ----------
+const PLACE='BERLIN', LAT=52.52, LON=13.405, ZONE='Europe/Berlin';
+const W=128, H=64;
+const C={sun:'#ffb21a',white:'#fff1d6',dim:'#b98a4a',up:'#4dff7c',down:'#ff6a4d',night:'#1d3f9e',cloud:'#6e6250',set:'#ff7a2e',puff:'#c3cad6',grey:'#7c8596',now:'#ffffff'};
+
+// ---------- sun maths (NOAA equations; days are UTC-midnight timestamps) ----------
+const R=Math.PI/180, DAY=86400000, sin=Math.sin, cos=Math.cos;
+function solar(ms){
+  const T=(ms/DAY+2440587.5-2451545)/36525, M=(357.52911+35999.05029*T)*R, L=280.46646+36000.76983*T, om=(125.04-1934.136*T)*R;
+  const lon=L+(1.914602-.004817*T)*sin(M)+.019993*sin(2*M)+.000289*sin(3*M)-.00569-.00478*sin(om);
+  const e=(23.439291-.0130042*T+.00256*cos(om))*R, y=Math.tan(e/2)**2, l=L*R, k=.016708634;
+  const eq=4/R*(y*sin(2*l)-2*k*sin(M)+4*k*y*sin(M)*cos(2*l)-.5*y*y*sin(4*l)-1.25*k*k*sin(2*M));
+  return {lon:((lon%360)+360)%360, dec:Math.asin(sin(e)*sin(lon*R)), eq};
+}
+function sunEvent(day,sign){
+  let t=.5;
+  for(let i=0;i<6;i++){
+    const s=solar(day+t*DAY);
+    const h=Math.acos((sin(-.833*R)-sin(LAT*R)*sin(s.dec))/(cos(LAT*R)*cos(s.dec)))/R;
+    t=(720-4*LON-s.eq+sign*4*h)/1440;
+  }
+  return day+t*DAY;
+}
+function sunDay(day){const rise=sunEvent(day,-1),set=sunEvent(day,1);return{rise,set,raw:(set-rise)/1000,len:Math.round((set-rise)/1000)}}
+
+// ---------- Berlin calendar ----------
+const fmt=new Intl.DateTimeFormat('en-GB',{timeZone:ZONE,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric'});
+function local(ms){const p={};fmt.formatToParts(ms).forEach(x=>p[x.type]=+x.value);return{day:Date.UTC(p.year,p.month-1,p.day),min:p.hour*60+p.minute}}
+const minuteOf=ms=>local(ms).min;                 // rounded down, closest to timeanddate.com
+const pad=n=>String(n).padStart(2,'0'), clock=m=>pad(Math.floor(m/60))+':'+pad(m%60);
+
+function short(s){const a=Math.abs(s),h=Math.floor(a/3600),m=Math.floor(a%3600/60),x=a%60;
+  return (s<0?'-':'+')+(h?h+'h'+pad(m)+'m':m?m+'m'+pad(x)+'s':x+'s')}
+function data(now){
+  const n=local(now), t=sunDay(n.day), y=sunDay(n.day-DAY);
+  return {day:n.day,min:n.min,rise:minuteOf(t.rise),set:minuteOf(t.set),len:t.len,diff:Math.round(t.raw-y.raw)};
+}
+
+// ---------- sunshine + temperature forecast (Open-Meteo.com, free, CC BY 4.0) ----------
+const SUNNY=20;            // an hour counts as sunny from this many minutes of sun
+let fc=null;               // {temp, at, hours:{localHourStart:{sun,temp}}}
+const HOUR=3600000;
+async function loadForecast(){
+  try{
+    const u='https://api.open-meteo.com/v1/forecast?latitude='+LAT+'&longitude='+LON+'&timezone='+encodeURIComponent(ZONE)+
+      '&forecast_days=7&current=temperature_2m&hourly=sunshine_duration,temperature_2m';
+    const res=await fetch(u); if(!res.ok) throw new Error(res.status);
+    const j=await res.json(), hours={};
+    // sunshine_duration covers the hour BEFORE its timestamp, so store it under the hour it starts in
+    j.hourly.time.forEach((t,i)=>{hours[Date.parse(t+'Z')-HOUR]={sun:(j.hourly.sunshine_duration[i]||0)/60,temp:j.hourly.temperature_2m[i]}});
+    fc={temp:j.current.temperature_2m,at:Date.now(),hours}; tick();
+  }catch(e){console.warn('Forecast not available',e)}
+}
+const sunIn=(day,h)=>{const x=fc&&fc.hours[day+h*HOUR];return x?x.sun:null};
+const sunTotal=day=>{let s=0;for(let h=0;h<24;h++)s+=sunIn(day,h)||0;return Math.round(s)};
+// Best time to go out: the longest sunny stretch, or else the single sunniest hour
+function sunWindow(day){
+  let best=null,run=null,top=null;
+  for(let h=0;h<=24;h++){
+    const m=h<24?sunIn(day,h):0;
+    if(m>0&&(!top||m>top.sun))top={a:h*60,b:h*60+60,sun:m};
+    if(m>=SUNNY){run=run||{a:h,sun:0};run.b=h+1;run.sun+=m}
+    else if(run){
+      let a=run.a*60,b=run.b*60;
+      if(run.b-run.a>1){a+=60-sunIn(day,run.a);b-=60-sunIn(day,run.b-1)}   // trim part-sunny first/last hour
+      if(!best||run.sun>best.sun)best={a:Math.round(a/10)*10,b:Math.round(b/10)*10,sun:run.sun};
+      run=null;
+    }
+  }
+  return best||top;
+}
+
+// ---------- 5x7 dot font (each glyph: 7 rows, 5 bits) ----------
+const F={};
+('0:14,17,19,21,25,17,14 1:4,12,4,4,4,4,14 2:14,17,1,2,4,8,31 3:31,2,4,2,1,17,14 4:2,6,10,18,31,2,2 5:31,16,30,1,1,17,14 '+
+'6:6,8,16,30,17,17,14 7:31,1,2,4,8,8,8 8:14,17,17,14,17,17,14 9:14,17,17,15,1,2,12 '+
+'A:14,17,17,31,17,17,17 B:30,17,17,30,17,17,30 C:14,17,16,16,16,17,14 D:30,17,17,17,17,17,30 E:31,16,16,30,16,16,31 F:31,16,16,30,16,16,16 '+
+'G:14,17,16,23,17,17,15 H:17,17,17,31,17,17,17 I:14,4,4,4,4,4,14 J:7,2,2,2,2,18,12 K:17,18,20,24,20,18,17 L:16,16,16,16,16,16,31 '+
+'M:17,27,21,21,17,17,17 N:17,17,25,21,19,17,17 O:14,17,17,17,17,17,14 P:30,17,17,30,16,16,16 Q:14,17,17,17,21,18,13 R:30,17,17,30,20,18,17 '+
+'S:15,16,16,14,1,1,30 T:31,4,4,4,4,4,4 U:17,17,17,17,17,17,14 V:17,17,17,17,17,10,4 W:17,17,17,21,21,21,10 X:17,17,10,4,10,17,17 '+
+'Y:17,17,17,10,4,4,4 Z:31,1,2,4,8,16,31 h:16,16,22,25,17,17,17 m:0,0,26,21,21,17,17 s:0,0,14,16,14,1,30 +:0,4,4,31,4,4,0 -:0,0,0,31,0,0,0'
+).split(' ').forEach(g=>{F[g[0]]=g.slice(2).split(',').map(Number)});
+F[':']=[0,12,12,0,12,12,0]; F[' ']=[0,0,0,0,0,0,0]; F['°']=[12,18,18,12,0,0,0]; F['%']=[24,25,2,4,8,19,3]; F['!']=[4,4,4,4,4,0,4]; F["'"]=[4,4,8,0,0,0,0]; F['*']=[4,21,14,31,14,21,4]; // * is the little sun
+
+// Icons, drawn with # = arrow (white) and o = sun
+const ICONS={
+  rise:['....#....','...###...','..#####..','.........','..ooooo..','.ooooooo.','ooooooooo'],
+  set: ['..#####..','...###...','....#....','.........','..ooooo..','.ooooooo.','ooooooooo']};
+const icon=(rows,x,y,c)=>rows.forEach((row,j)=>[...row].forEach((ch,i)=>{if(ch!=='.')dot(x+i,y+j,ch==='#'?C.white:c)}));
+
+let px;
+const dot=(x,y,c)=>{if(x>=0&&x<W&&y>=0&&y<H)px[y*W+x]=c};
+const width=(s,k=1)=>s.length*6*k-k;
+function text(s,x,y,c,k=1){for(const ch of s){(F[ch]||F[' ']).forEach((row,j)=>{for(let i=0;i<5;i++)if(row>>(4-i)&1)
+  for(let a=0;a<k;a++)for(let b=0;b<k;b++)dot(x+i*k+a,y+j*k+b,c)});x+=6*k}}
+const centre=(s,y,c,k=1)=>text(s,Math.floor((W-width(s,k))/2),y,c,k);
+
+// ---------- layout ----------
+const DN=['SUN','MON','TUE','WED','THU','FRI','SAT'],MN=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+const LITTLE=30;           // under this many minutes of sun in the day: sunny cloud instead of sun
+const LEFT=38, RIGHT=126;  // the text column, to the right of the big picture
+const right=(s,y,c)=>text(s,RIGHT-width(s),y,c);
+const amount=m=>m>=60?Math.floor(m/60)+'h'+pad(m%60)+'m':m+'m';
+
+// ---------- big pictures ----------
+const disc=(cx,cy,rad,c)=>{for(let y=-rad;y<=rad;y++)for(let x=-rad;x<=rad;x++)if(x*x+y*y<=rad*rad+rad*.6)dot(cx+x,cy+y,c)};
+function bigSun(cx,cy,rad,from,to){
+  disc(cx,cy,rad,C.sun);
+  for(let a=0;a<8;a++){const q=a*Math.PI/4, k=a%2?.76:1;
+    for(let l=from;l<=to;l++){const x=Math.round(cx+cos(q)*l*(a%2?1:k)),y=Math.round(cy+sin(q)*l);
+      dot(x,y,C.sun); if(a%2)dot(x+1,y,C.sun); else if(a%4)dot(x+1,y,C.sun); else dot(x,y+1,C.sun)}}
+}
+function cloud(x,y,c){disc(x+6,y+12,5,c);disc(x+14,y+7,7,c);disc(x+23,y+11,6,c);for(let j=11;j<18;j++)for(let i=5;i<25;i++)dot(x+i,y+j,c)}
+const PICTURE={
+  sun:()=>bigSun(17,41,8,11,16),
+  little:()=>{bigSun(23,32,6,9,12);cloud(1,36,C.puff)},
+  none:()=>cloud(2,32,C.grey)
+};
+
+function compose(now){
+  px=new Array(W*H).fill(null);
+  const t=data(now), D=new Date(t.day);
+  // boxed clock, date, temperature
+  for(let i=0;i<62;i++){dot(i,0,C.dim);dot(i,18,C.dim)} for(let j=0;j<19;j++){dot(0,j,C.dim);dot(61,j,C.dim)}
+  text(clock(t.min),2,2+1,C.white,2);
+  right(DN[D.getUTCDay()]+' '+D.getUTCDate()+' '+MN[D.getUTCMonth()],1,C.dim);
+  if(fc&&Date.now()-fc.at<3*HOUR){const f=fixed&&fc.hours[t.day+(Math.floor(t.min/60)-1)*HOUR];right((Math.round(f?f.temp:fc.temp)+'°C'),11,C.white)}
+
+  // after sunset, everything below is about tomorrow
+  const late=t.min>=t.set, d=late?data(now+DAY):t, tm=late?'TMRW ':'';
+  const known=sunIn(d.day,12)!==null, total=known?sunTotal(d.day):0, w=total>0?sunWindow(d.day):null;
+  const kind=total>=LITTLE?'sun':total>0?'little':'none';
+  if(known)PICTURE[kind]();
+
+  if(kind==='none'){                                   // no sun: just daylight
+    text(tm+Math.floor(d.len/3600)+'h'+pad(Math.floor(d.len%3600/60))+'m '+(late?'DAY':'DAYLIGHT'),LEFT,22,C.sun);
+    text(short(d.diff)+(d.diff<0?' SHORTER':' LONGER'),LEFT,32,d.diff<0?C.down:C.up);
+  }else{                                               // how much sun, and when
+    text(tm+amount(total)+(kind==='sun'?' SUN':' SUN ONLY').slice(0,late?4:9),LEFT,22,C.sun);
+    const go=kind==='sun'&&!late;
+    if(!late&&t.min>=w.b)text('BEST IS OVER',LEFT,32,C.dim);
+    else{
+      const s=!late&&t.min>=w.a?'TILL '+clock(w.b):kind==='sun'?clock(w.a)+'-'+clock(w.b):'AROUND '+clock(w.a);
+      text(s,LEFT,32,C.white); if(go)text('GO!',LEFT+(s.length+1)*6,32,C.up);
+    }
+  }
+
+  // always there: sunrise, sunset and the day bar
+  const rise=clock(d.rise), set=clock(d.set);
+  icon(ICONS.rise,LEFT,44,C.sun); text(rise,LEFT+11,44,C.sun);
+  icon(ICONS.set,RIGHT-9,44,C.set); text(set,RIGHT-11-width(set),44,C.set);
+  const span=RIGHT-LEFT-1, at=m=>LEFT+Math.round(m/1440*span);
+  for(let i=LEFT;i<RIGHT;i++){
+    const sun=sunIn(d.day,Math.min(23,Math.floor((i-LEFT)/span*24)));
+    const c=i<at(d.rise)||i>at(d.set)?C.night:sun===null||sun>=SUNNY?C.sun:C.cloud;
+    for(let j=55;j<59;j++)dot(i,j,c);
+  }
+  if(!late)for(let j=53;j<61;j++)dot(at(t.min),j,C.now);
+  return {total,kind,d};
+}
+
+// ---------- LED drawing ----------
+const cv=document.getElementById('c'), g=cv.getContext('2d'); let cell=0;
+function size(){const r=devicePixelRatio||1;cell=Math.max(1,Math.floor(Math.min(innerWidth*r/W,innerHeight*r/H)*2)/2);
+  cv.width=Math.ceil(W*cell);cv.height=Math.ceil(H*cell);cv.style.width=cv.width/r+'px';cv.style.height=cv.height/r+'px'}
+function paint(){
+  g.fillStyle='#000';g.fillRect(0,0,cv.width,cv.height);
+  for(let i=0;i<px.length;i++){
+    const x=(i%W+.5)*cell,y=(Math.floor(i/W)+.5)*cell,c=px[i];
+    if(c){g.globalAlpha=.22;g.fillStyle=c;g.beginPath();g.arc(x,y,cell*.68,0,7);g.fill();g.globalAlpha=1}
+    g.fillStyle=c||'#15130f';g.beginPath();g.arc(x,y,cell*(c?.41:.32),0,7);g.fill();
+  }
+}
+// For previews add ?t=2026-12-27T09:00Z to the address
+const q=new URLSearchParams(location.search), fixed=q.get('t')?Date.parse(q.get('t')):null;
+function tick(){compose(fixed||Date.now());paint()}
+cv.setAttribute('aria-label','Berlin sunlight board');
+addEventListener('resize',()=>{size();tick()});
+document.addEventListener('click',()=>{const e=document.documentElement;if(!document.fullscreenElement&&e.requestFullscreen)e.requestFullscreen().catch(()=>{})});
+size();tick();setInterval(tick,1000);
+loadForecast();setInterval(loadForecast,20*60000);
+</script></body></html>
