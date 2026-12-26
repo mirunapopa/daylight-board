@@ -157,8 +157,8 @@ function compose(now,card=0){
   right(DN[D.getUTCDay()]+' '+D.getUTCDate()+' '+MN[D.getUTCMonth()],1,C.dim);
   if(fc&&Date.now()-fc.at<3*HOUR){const f=fixed&&fc.hours[t.day+(Math.floor(t.min/60)-1)*HOUR];right((Math.round(f?f.temp:fc.temp)+'°C'),11,C.white)}
 
-  // after sunset, everything below is about tomorrow
-  const late=t.min>=t.set, d=late?data(now+DAY):t, tm=late?'TMRW ':'';
+  // everything on the board is about today, until midnight
+  const d=t;
   const known=sunIn(d.day,12)!==null, total=known?sunTotal(d.day):0, w=total>0?sunWindow(d.day):null;
   const kind=total>=LITTLE?'sun':total>0?'little':'none';
   if(known)PICTURE[kind]();
@@ -167,14 +167,14 @@ function compose(now,card=0){
   const top=(t,c)=>text(t,LEFT,22,c), low=(t,c)=>text(t,LEFT,32,c), cards=[], se=seasons(t.day);
   // 1. sunlight: how much and when (left out when there is none)
   if(kind!=='none')cards.push(()=>{
-    top(tm+amount(total)+(kind==='little'&&!late?' SUN ONLY':' SUN'),C.sun);
-    if(!late&&t.min>=w.b)return low('BEST IS OVER',C.dim);
-    const s=!late&&t.min>=w.a?'TILL '+clock(w.b):kind==='sun'?clock(w.a)+'-'+clock(w.b):'AROUND '+clock(w.a);
-    low(s,C.white); if(kind==='sun'&&!late)text('GO!',LEFT+(s.length+1)*6,32,C.up);
+    top(amount(total)+(kind==='little'?' SUN ONLY':' SUN'),C.sun);
+    if(t.min>=w.b)return low('BEST IS OVER',C.dim);
+    const s=t.min>=w.a?'TILL '+clock(w.b):kind==='sun'?clock(w.a)+'-'+clock(w.b):'AROUND '+clock(w.a);
+    low(s,C.white); if(kind==='sun')text('GO!',LEFT+(s.length+1)*6,32,C.up);
   });
   // 2. daylight, and the change since the day before
   cards.push(()=>{
-    top(tm+Math.floor(d.len/3600)+'h'+pad(Math.floor(d.len%3600/60))+'m '+(late?'DAY':'DAYLIGHT'),C.sun);
+    top(Math.floor(d.len/3600)+'h'+pad(Math.floor(d.len%3600/60))+'m DAYLIGHT',C.sun);
     low(short(d.diff)+(d.diff<0?' SHORTER':' LONGER'),d.diff<0?C.down:C.up);
   });
   // 3. today against the average winter and summer day
@@ -194,7 +194,7 @@ function compose(now,card=0){
     const c=i<at(d.rise)||i>at(d.set)?C.night:sun===null||sun>=SUNNY?C.sun:C.cloud;
     for(let j=55;j<59;j++)dot(i,j,c);
   }
-  if(!late)for(let j=53;j<61;j++)dot(at(t.min),j,C.now);
+  for(let j=53;j<61;j++)dot(at(t.min),j,C.now);
   return {total,kind,d};
 }
 
