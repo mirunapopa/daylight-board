@@ -168,7 +168,7 @@ function compose(now,card=0){
   // 1. sunlight: how much and when (left out when there is none)
   if(kind!=='none')cards.push(()=>{
     top(amount(total)+(kind==='little'?' SUN ONLY':' SUN'),C.sun);
-    if(t.min>=w.b)return low('BEST IS OVER',C.dim);
+    if(t.min>=w.b)return low(kind==='sun'?'WAS '+clock(w.a)+'-'+clock(w.b):'WAS AT '+clock(w.a),C.dim);
     const s=t.min>=w.a?'TILL '+clock(w.b):kind==='sun'?clock(w.a)+'-'+clock(w.b):'AROUND '+clock(w.a);
     low(s,C.white); if(kind==='sun')text('GO!',LEFT+(s.length+1)*6,32,C.up);
   });
