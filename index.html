@@ -67,6 +67,17 @@ function seasons(day){
     title,when:more?days+' MORE'+unit:'IN '+days+unit};
 }
 
+// The year's daylight curve, from one shortest day (21 Dec) to the next, and today's place on it
+const CURVE=48;            // width in dots
+let curveCache={};
+function yearCurve(day){
+  if(curveCache.day===day)return curveCache;
+  const Y=new Date(day).getUTCFullYear(), dec=Date.UTC(Y,11,21), from=day>=dec?dec:Date.UTC(Y-1,11,21);
+  const v=[];for(let i=0;i<CURVE;i++)v.push(sunDay(from+Math.round(i/(CURVE-1)*365)*DAY).raw);
+  const lo=Math.min(...v), hi=Math.max(...v);
+  return curveCache={day,v:v.map(x=>(x-lo)/(hi-lo)),pos:Math.min(CURVE-1,Math.round((day-from)/DAY/365*(CURVE-1)))};
+}
+
 // ---------- sunshine + temperature forecast (Open-Meteo.com, free, CC BY 4.0) ----------
 const SUNNY=20;            // an hour counts as sunny from this many minutes of sun
 let fc=null;               // {temp, at, hours:{localHourStart:{sun,temp}}}
@@ -176,10 +187,19 @@ function compose(now,card=0){
     top(Math.floor(d.len/3600)+'h'+pad(Math.floor(d.len%3600/60))+'m DAYLIGHT',C.sun);
     low(short(d.diff)+(d.diff<0?' SHORTER':' LONGER'),d.diff<0?C.down:C.up);
   });
-  // 3. today against the average winter and summer day
+  // 3. where we are in the year: today's change beside the daylight curve
+  cards.push(()=>{
+    top(short(d.diff),d.diff<0?C.down:C.up); low('TODAY',C.dim);
+    const y=yearCurve(d.day), x0=RIGHT-CURVE, base=38, at=i=>base-Math.round(y.v[i]*15);
+    y.v.forEach((_,i)=>{const done=i<=y.pos;
+      if(done)for(let j=at(i);j<=base;j++)dot(x0+i,j,C.cloud);
+      dot(x0+i,at(i),done?C.sun:C.dim)});
+    for(let a=-1;a<2;a++)for(let b=-1;b<2;b++)dot(x0+y.pos+a,at(y.pos)+b,C.now);
+  });
+  // 4. today against the average winter and summer day
   cards.push(()=>[['WINTER',se.vsWinter,22],['SUMMER',se.vsSummer,32]].forEach(([n,v,y])=>{
     text(n,LEFT,y,C.dim); right(short(v),y,v<0?C.white:C.up)}));
-  // 4. countdown to beating the average winter day (then on to summer, and back)
+  // 5. countdown to beating the average winter day (then on to summer, and back)
   cards.push(()=>{top(se.title,C.up);low(se.when,C.white)});
   cards[card%cards.length]();
 
@@ -209,7 +229,7 @@ function paint(){
     g.fillStyle=c||'#15130f';g.beginPath();g.arc(x,y,cell*(c?.41:.32),0,7);g.fill();
   }
 }
-// For previews add ?t=2026-12-27T09:00Z to the address, and &card=0 to 3 to hold one card
+// For previews add ?t=2026-12-27T09:00Z to the address, and &card=0 to 4 to hold one card
 const q=new URLSearchParams(location.search), fixed=q.get('t')?Date.parse(q.get('t')):null;
 const CARD_SECONDS=8, fc1=q.get('card');
 function tick(){compose(fixed||Date.now(),fc1===null?Math.floor(Date.now()/1000/CARD_SECONDS):+fc1);paint()}
