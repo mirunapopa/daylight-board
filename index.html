@@ -126,8 +126,14 @@ F[':']=[0,12,12,0,12,12,0]; F[' ']=[0,0,0,0,0,0,0]; F['°']=[12,18,18,12,0,0,0];
 
 // Icons, drawn with # = arrow (white) and o = sun
 const ICONS={
-  rise:['....#....','...###...','..#####..','.........','..ooooo..','.ooooooo.','ooooooooo'],
-  set: ['..#####..','...###...','....#....','.........','..ooooo..','.ooooooo.','ooooooooo']};
+  rise:['...#...','..###..','.......','..ooo..','ooooooo'],
+  set: ['..###..','...#...','.......','..ooo..','ooooooo']};
+// small 3x5 digits, for the sunrise and sunset times
+const SMALL={0:[7,5,5,5,7],1:[2,6,2,2,7],2:[7,1,7,4,7],3:[7,1,7,1,7],4:[5,5,7,1,1],5:[7,4,7,1,7],6:[7,4,7,5,7],7:[7,1,1,2,2],8:[7,5,7,5,7],9:[7,5,7,1,7]};
+const smallWidth=s=>[...s].reduce((n,ch)=>n+(ch===':'?2:4),-1);
+function small(s,x,y,c){for(const ch of s){
+  if(ch===':'){dot(x,y+1,c);dot(x,y+3,c);x+=2;continue}
+  SMALL[ch].forEach((row,j)=>{for(let i=0;i<3;i++)if(row>>(2-i)&1)dot(x+i,y+j,c)});x+=4}}
 const icon=(rows,x,y,c)=>rows.forEach((row,j)=>[...row].forEach((ch,i)=>{if(ch!=='.')dot(x+i,y+j,ch==='#'?C.white:c)}));
 
 let px;
@@ -205,8 +211,8 @@ function compose(now,card=0){
 
   // always there: sunrise, sunset and the day bar
   const rise=clock(d.rise), set=clock(d.set);
-  icon(ICONS.rise,LEFT,44,C.sun); text(rise,LEFT+11,44,C.sun);
-  icon(ICONS.set,RIGHT-9,44,C.set); text(set,RIGHT-11-width(set),44,C.set);
+  icon(ICONS.rise,LEFT,46,C.sun); small(rise,LEFT+9,46,C.sun);
+  icon(ICONS.set,RIGHT-7,46,C.set); small(set,RIGHT-9-smallWidth(set),46,C.set);
   const span=RIGHT-LEFT-1, at=m=>LEFT+Math.round(m/1440*span);
   for(let i=LEFT;i<RIGHT;i++){
     const sun=sunIn(d.day,Math.min(23,Math.floor((i-LEFT)/span*24)));
